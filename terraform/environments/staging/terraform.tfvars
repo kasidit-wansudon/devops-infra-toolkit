@@ -1,0 +1,31 @@
+# -----------------------------------------------------------------------------
+# Staging Environment — Default Variable Values
+# -----------------------------------------------------------------------------
+
+aws_region   = "us-east-1"
+project_name = "myapp"
+
+# --- VPC ---
+vpc_cidr             = "10.0.0.0/16"
+public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
+private_subnet_cidrs = ["10.0.10.0/24", "10.0.11.0/24"]
+availability_zones   = ["us-east-1a", "us-east-1b"]
+
+# --- ECS ---
+container_image   = "123456789012.dkr.ecr.us-east-1.amazonaws.com/myapp:staging"
+container_port    = 8080
+health_check_path = "/health"
+
+# --- RDS ---
+rds_engine_version = "16.1"
+db_name            = "myapp_staging"
+db_username        = "myapp_admin"
+# db_password is intentionally omitted — set via TF_VAR_db_password or -var flag
+
+# --- Redis ---
+redis_engine_version = "7.1"
+
+# --- S3-CDN ---
+cdn_domain_name     = ""
+acm_certificate_arn = ""
+allowed_origins     = ["https://staging.example.com"]

@@ -1,0 +1,102 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+  external_labels:
+    cluster: "production"
+    environment: "prod"
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - "alertmanager:9093"
+      scheme: http
+      timeout: 10s
+      api_version: v2
+
+rule_files:
+  - "/etc/prometheus/alert_rules.yml"
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          service: "prometheus"
+    metrics_path: /metrics
+
+  # Node Exporter - system metrics
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          service: "node-exporter"
+    scrape_interval: 10s
+
+  # Grafana metrics
+  - job_name: "grafana"
+    static_configs:
+      - targets: ["grafana:3000"]
+        labels:
+          service: "grafana"
+    metrics_path: /metrics
+
+  # Alertmanager metrics
+  - job_name: "alertmanager"
+    static_configs:
+      - targets: ["alertmanager:9093"]
+        labels:
+          service: "alertmanager"
+    metrics_path: /metrics
+
+  # Loki metrics
+  - job_name: "loki"
+    static_configs:
+      - targets: ["loki:3100"]
+        labels:
+          service: "loki"
+    metrics_path: /metrics
+
+  # Application services - placeholder with relabel configs
+  - job_name: "app-services"
+    metrics_path: /metrics
+    scrape_interval: 10s
+    static_configs:
+      - targets: []
+        # Add application targets here, e.g.:
+        # - "api-server:8080"
+        # - "worker-service:8081"
+    relabel_configs:
+      # Keep only targets with a valid instance label
+      - source_labels: [__address__]
+        target_label: instance
+      # Extract service name from the target address
+      - source_labels: [__address__]
+        regex: "(.+):\\d+"
+        target_label: service
+        replacement: "${1}"
+      # Add environment label
+      - target_label: environment
+        replacement: "production"
+    metric_relabel_configs:
+      # Drop high-cardinality metrics if needed
+      - source_labels: [__name__]
+        regex: "go_gc_.*"
+        action: drop
+
+  # File-based service discovery for dynamic targets
+  - job_name: "file-sd-services"
+    file_sd_configs:
+      - files:
+          - "/etc/prometheus/file_sd/*.json"
+          - "/etc/prometheus/file_sd/*.yml"
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+      - source_labels: [job]
+        target_label: __metrics_path__
+        regex: "(.*)"
+        replacement: "/metrics"
