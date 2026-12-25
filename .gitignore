@@ -1,0 +1,22 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+modules/**/.terraform.lock.hcl
+
+# Go
+cli/infra-cli
+coverage.out
+
+# Secrets
+*.key
+.env
+!.env.example
+.infra-secrets.json
+monitoring/secrets/
+
+# Lock files belong in the repository
+!go.sum
+!go.sum.tmpl
+!terraform/environments/**/.terraform.lock.hcl
