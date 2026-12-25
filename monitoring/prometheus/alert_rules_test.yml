@@ -1,0 +1,54 @@
+# promtool test rules alert_rules_test.yml
+rule_files:
+  - alert_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a service that stops answering
+    interval: 1m
+    input_series:
+      - series: up{job="services", instance="a:9091", service="shop"}
+        values: 1x5 0x20
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: InstanceDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: InstanceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: services, instance: "a:9091", service: shop }
+            exp_annotations:
+              summary: Instance a:9091 is down
+              description: a:9091 of job services has been down for more than 5 minutes.
+
+  - name: one request in ten fails
+    interval: 1m
+    input_series:
+      - series: http_requests_total{job="services", service="shop", status="200"}
+        values: 0+90x30
+      - series: http_requests_total{job="services", service="shop", status="500"}
+        values: 0+10x30
+      - series: http_requests_total{job="services", service="blog", status="200"}
+        values: 0+100x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: { severity: critical, job: services, service: shop }
+            exp_annotations:
+              summary: High 5xx error rate for shop
+              description: "The 5xx error rate for shop has been above 5% for more than 5 minutes. Current value: 10.00%."
+
+  - name: a full disk
+    interval: 1m
+    input_series:
+      - series: node_filesystem_avail_bytes{instance="n1", mountpoint="/", fstype="ext4"}
+        values: 5x30
+      - series: node_filesystem_size_bytes{instance="n1", mountpoint="/", fstype="ext4"}
+        values: 100x30
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="HighDiskUsage", alertstate="firing"})
+        eval_time: 10m
+        exp_samples:
+          - value: 1

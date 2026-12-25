@@ -9,7 +9,6 @@ groups:
         annotations:
           summary: "Instance {{ $labels.instance }} is down"
           description: "{{ $labels.instance }} of job {{ $labels.job }} has been down for more than 5 minutes."
-          runbook_url: "https://wiki.example.com/runbooks/instance-down"
 
   - name: cpu_alerts
     rules:
@@ -21,7 +20,6 @@ groups:
         annotations:
           summary: "High CPU usage on {{ $labels.instance }}"
           description: "CPU usage on {{ $labels.instance }} has been above 80% for more than 5 minutes. Current value: {{ $value | printf \"%.2f\" }}%."
-          runbook_url: "https://wiki.example.com/runbooks/high-cpu"
 
   - name: memory_alerts
     rules:
@@ -33,7 +31,6 @@ groups:
         annotations:
           summary: "High memory usage on {{ $labels.instance }}"
           description: "Memory usage on {{ $labels.instance }} has been above 85% for more than 5 minutes. Current value: {{ $value | printf \"%.2f\" }}%."
-          runbook_url: "https://wiki.example.com/runbooks/high-memory"
 
   - name: disk_alerts
     rules:
@@ -45,7 +42,6 @@ groups:
         annotations:
           summary: "High disk usage on {{ $labels.instance }}"
           description: "Disk usage on {{ $labels.instance }} ({{ $labels.mountpoint }}) is above 90%. Current value: {{ $value | printf \"%.2f\" }}%."
-          runbook_url: "https://wiki.example.com/runbooks/high-disk"
 
   - name: application_alerts
     rules:
@@ -62,7 +58,6 @@ groups:
         annotations:
           summary: "High 5xx error rate for {{ $labels.service }}"
           description: "The 5xx error rate for {{ $labels.service }} has been above 5% for more than 5 minutes. Current value: {{ $value | printf \"%.2f\" }}%."
-          runbook_url: "https://wiki.example.com/runbooks/high-error-rate"
 
       - alert: SlowResponseTime
         expr: |
@@ -73,4 +68,3 @@ groups:
         annotations:
           summary: "Slow response time for {{ $labels.service }}"
           description: "The 95th percentile response time for {{ $labels.service }} has been above 1 second for more than 5 minutes. Current value: {{ $value | printf \"%.3f\" }}s."
-          runbook_url: "https://wiki.example.com/runbooks/slow-response-time"

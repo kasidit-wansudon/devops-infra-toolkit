@@ -1,0 +1,4 @@
+# Copy to services.yml. The label "service" is what dashboards and alerts use.
+- targets: ["host.docker.internal:9091"]
+  labels:
+    service: my-service
