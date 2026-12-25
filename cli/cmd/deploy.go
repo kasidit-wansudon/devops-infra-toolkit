@@ -1,99 +1,56 @@
 package cmd
 
 import (
-	"fmt"
-	"os"
+	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 
-	"github.com/kasidit-wansudon/devops-infra-toolkit/cli/internal/config"
+	"github.com/kasidit-wansudon/devops-infra-toolkit/cli/internal/deploy"
+	"github.com/kasidit-wansudon/devops-infra-toolkit/cli/internal/docker"
 )
 
 var deployCmd = &cobra.Command{
 	Use:   "deploy",
-	Short: "Deploy a service to the target environment",
-	Long: `Deploy a service by pulling the specified Docker image tag,
-connecting to the target host, and running the container.`,
+	Short: "Replace a container with a new version",
+	Long: `Pull the image, replace the running container and wait until the new one is
+healthy. If it does not get healthy, the previous container is started again and
+the command fails.`,
+	Args: cobra.NoArgs,
 	RunE: runDeploy,
 }
 
 func init() {
-	deployCmd.Flags().StringP("service", "s", "", "name of the service to deploy (required)")
-	deployCmd.Flags().String("env", "staging", "target environment")
-	deployCmd.Flags().StringP("tag", "t", "latest", "image tag to deploy")
-	deployCmd.Flags().Bool("dry-run", false, "print deployment steps without executing")
-
+	deployCmd.Flags().StringP("service", "s", "", "service from the configuration (required)")
+	deployCmd.Flags().StringP("tag", "t", "", "image tag to deploy (required)")
+	deployCmd.Flags().Duration("timeout", time.Minute, "how long the service may take to become healthy")
+	deployCmd.Flags().Bool("dry-run", false, "print the docker commands instead of running them")
 	_ = deployCmd.MarkFlagRequired("service")
+	_ = deployCmd.MarkFlagRequired("tag")
 
 	rootCmd.AddCommand(deployCmd)
 }
 
-func runDeploy(cmd *cobra.Command, args []string) error {
+func runDeploy(cmd *cobra.Command, _ []string) error {
 	service, _ := cmd.Flags().GetString("service")
-	env, _ := cmd.Flags().GetString("env")
 	tag, _ := cmd.Flags().GetString("tag")
+	timeout, _ := cmd.Flags().GetDuration("timeout")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 
-	// Validate inputs.
-	if service == "" {
-		return fmt.Errorf("--service flag is required")
-	}
-
-	// Load configuration.
-	cfg, err := config.Load()
+	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not load config: %v\n", err)
-		cfg = &config.InfraConfig{
-			Environment: env,
-			Services:    make(map[string]config.ServiceConfig),
-		}
+		return err
+	}
+	svc, err := cfg.GetService(service)
+	if err != nil {
+		return err
 	}
 
-	// Determine the environment override.
-	if env == "" {
-		env = cfg.Environment
-	}
-	if env == "" {
-		env = viper.GetString("environment")
-	}
-
-	// Look up service configuration.
-	svc, svcErr := cfg.GetService(service)
-	image := fmt.Sprintf("%s:%s", service, tag)
-	host := "localhost"
-	if svcErr == nil {
-		if svc.Image != "" {
-			image = fmt.Sprintf("%s:%s", svc.Image, tag)
-		}
-		if svc.Host != "" {
-			host = svc.Host
-		}
-	}
-
-	registry := cfg.DockerRegistry.URL
-	if registry != "" {
-		image = fmt.Sprintf("%s/%s", registry, image)
-	}
-
-	// Print deployment steps.
-	prefix := ""
+	client := docker.NewClient(svc.Host)
 	if dryRun {
-		prefix = "[DRY RUN] "
+		client.DryRun = cmd.OutOrStdout()
 	}
-
-	fmt.Printf("%s=== Deploying %s to %s ===\n", prefix, service, env)
-	fmt.Printf("%sStep 1: Connecting to host %s\n", prefix, host)
-	fmt.Printf("%sStep 2: Pulling image %s\n", prefix, image)
-	fmt.Printf("%sStep 3: Stopping existing container %s (if running)\n", prefix, service)
-	fmt.Printf("%sStep 4: Running new container %s from image %s\n", prefix, service, image)
-	fmt.Printf("%sStep 5: Verifying deployment health\n", prefix)
-
-	if dryRun {
-		fmt.Println("\nDry run complete. No changes were made.")
-		return nil
-	}
-
-	fmt.Printf("\nDeployment of %s (%s) to %s initiated successfully.\n", service, tag, env)
-	return nil
+	return deploy.Run(cmd.Context(), client, deploy.Options{
+		Service: service, Config: *svc, Tag: tag,
+		Timeout: timeout, Interval: 2 * time.Second, Out: cmd.OutOrStdout(),
+	})
 }

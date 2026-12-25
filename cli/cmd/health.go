@@ -1,91 +1,65 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
-	"net/http"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/kasidit-wansudon/devops-infra-toolkit/cli/internal/config"
+	"github.com/kasidit-wansudon/devops-infra-toolkit/cli/internal/health"
 )
 
 var healthCmd = &cobra.Command{
-	Use:   "health",
-	Short: "Check health of services",
-	Long:  `Check the health endpoint of one or all configured services.`,
+	Use:   "health [service...]",
+	Short: "Check the health URL of some or all services",
+	Long:  `Check the health URL of the named services, or of all. Fails if one is not healthy.`,
 	RunE:  runHealth,
 }
 
 func init() {
-	healthCmd.Flags().StringP("service", "s", "", "name of the service to check")
-	healthCmd.Flags().BoolP("all", "a", false, "check all configured services")
-	healthCmd.Flags().DurationP("timeout", "t", 10*time.Second, "HTTP request timeout")
-
+	healthCmd.Flags().DurationP("timeout", "t", 10*time.Second, "how long a service may take to answer")
 	rootCmd.AddCommand(healthCmd)
 }
 
-func runHealth(cmd *cobra.Command, args []string) error {
-	service, _ := cmd.Flags().GetString("service")
-	all, _ := cmd.Flags().GetBool("all")
+func runHealth(cmd *cobra.Command, names []string) error {
 	timeout, _ := cmd.Flags().GetDuration("timeout")
 
-	if service == "" && !all {
-		return fmt.Errorf("specify --service or --all")
-	}
-
-	cfg, err := config.Load()
+	cfg, err := loadConfig()
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
+	}
+	if len(names) == 0 {
+		names = cfg.Names()
+	}
+	if len(names) == 0 {
+		return errors.New("no services in the configuration")
 	}
 
-	client := &http.Client{Timeout: timeout}
-
-	services := make(map[string]config.ServiceConfig)
-	if all {
-		services = cfg.Services
-	} else {
-		svc, err := cfg.GetService(service)
+	failed := 0
+	table := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "SERVICE\tSTATUS\tDETAILS")
+	for _, name := range names {
+		svc, err := cfg.GetService(name)
 		if err != nil {
 			return err
 		}
-		services[service] = *svc
+		status, details := "UP", svc.HealthURL
+		if svc.HealthURL == "" {
+			status, details = "UNKNOWN", "no health_url configured"
+			failed++
+		} else if err := health.Check(cmd.Context(), svc.HealthURL, timeout); err != nil {
+			status, details = "DOWN", err.Error()
+			failed++
+		}
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\n", name, status, details)
 	}
-
-	if len(services) == 0 {
-		fmt.Println("No services configured.")
-		return nil
+	if err := table.Flush(); err != nil {
+		return err
 	}
-
-	fmt.Printf("%-20s %-10s %s\n", "SERVICE", "STATUS", "DETAILS")
-	fmt.Println("------------------------------------------------------")
-
-	for name, svc := range services {
-		status, details := checkServiceHealth(client, name, svc)
-		fmt.Printf("%-20s %-10s %s\n", name, status, details)
+	if failed > 0 {
+		return fmt.Errorf("%d of %d services are not healthy", failed, len(names))
 	}
-
 	return nil
-}
-
-// checkServiceHealth pings the health URL and returns a status string.
-func checkServiceHealth(client *http.Client, name string, svc config.ServiceConfig) (string, string) {
-	url := svc.HealthURL
-	if url == "" {
-		url = fmt.Sprintf("http://%s:%d/health", svc.Host, svc.Port)
-	}
-	if url == "" {
-		return "UNKNOWN", "no health URL configured"
-	}
-
-	resp, err := client.Get(url)
-	if err != nil {
-		return "DOWN", err.Error()
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return "UP", fmt.Sprintf("HTTP %d", resp.StatusCode)
-	}
-	return "UNHEALTHY", fmt.Sprintf("HTTP %d", resp.StatusCode)
 }

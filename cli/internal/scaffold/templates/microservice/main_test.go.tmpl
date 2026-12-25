@@ -1,0 +1,26 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+)
+
+func TestMetricsCountRoutesAndNotPaths(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthHandler)
+	handler := instrumentMiddleware(mux)
+
+	for _, path := range []string{"/healthz", "/nope/1", "/nope/2"} {
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+
+	if got := testutil.ToFloat64(httpRequestsTotal.WithLabelValues("GET", "GET /healthz", "200")); got != 1 {
+		t.Errorf("healthz counted %v times", got)
+	}
+	if got := testutil.ToFloat64(httpRequestsTotal.WithLabelValues("GET", "unmatched", "404")); got != 2 {
+		t.Errorf("unknown paths counted %v times", got)
+	}
+}

@@ -29,7 +29,7 @@ func LoadConfig() Config {
 	return Config{
 		Port:            getEnv("PORT", "8080"),
 		MetricsPort:     getEnv("METRICS_PORT", "9090"),
-		ServiceName:     getEnv("SERVICE_NAME", "microservice"),
+		ServiceName:     getEnv("SERVICE_NAME", "__NAME__"),
 		LogLevel:        getEnv("LOG_LEVEL", "info"),
 		ShutdownTimeout: getDurationEnv("SHUTDOWN_TIMEOUT", 15*time.Second),
 	}
@@ -42,6 +42,13 @@ var (
 			Help: "Total number of HTTP requests",
 		},
 		[]string{"method", "endpoint", "status"},
+	)
+
+	httpRequestsInFlight = promauto.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "http_requests_in_flight",
+			Help: "Number of HTTP requests being served",
+		},
 	)
 
 	httpRequestDuration = promauto.NewHistogramVec(
@@ -167,13 +174,22 @@ func instrumentMiddleware(next http.Handler) http.Handler {
 		start := time.Now()
 		wrapped := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 
+		httpRequestsInFlight.Inc()
+		defer httpRequestsInFlight.Dec()
+
 		next.ServeHTTP(wrapped, r)
 
 		duration := time.Since(start).Seconds()
 		status := fmt.Sprintf("%d", wrapped.statusCode)
 
-		httpRequestsTotal.WithLabelValues(r.Method, r.URL.Path, status).Inc()
-		httpRequestDuration.WithLabelValues(r.Method, r.URL.Path).Observe(duration)
+		// The route ("GET /items/{id}"), not the path: every new label value is a
+		// new time series, and anybody can invent paths.
+		route := r.Pattern
+		if route == "" {
+			route = "unmatched"
+		}
+		httpRequestsTotal.WithLabelValues(r.Method, route, status).Inc()
+		httpRequestDuration.WithLabelValues(r.Method, route).Observe(duration)
 	})
 }
 

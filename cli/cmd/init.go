@@ -2,121 +2,39 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/kasidit-wansudon/devops-infra-toolkit/cli/internal/scaffold"
 )
 
 var initCmd = &cobra.Command{
-	Use:   "init",
-	Short: "Scaffold a new project from a template",
-	Long: `Generate a new project directory structure from a built-in
-template. Supported templates: microservice, api.`,
-	RunE: runInit,
+	Use:   "init <name>",
+	Short: "Create a new Go project from a template",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runInit,
 }
 
 func init() {
-	initCmd.Flags().StringP("template", "t", "microservice", "project template (microservice or api)")
-	initCmd.Flags().StringP("name", "n", "", "project name (required)")
-	initCmd.Flags().StringP("output", "o", ".", "output directory")
-
-	_ = initCmd.MarkFlagRequired("name")
-
+	initCmd.Flags().StringP("template", "t", "microservice", "one of: "+strings.Join(scaffold.Names(), ", "))
+	initCmd.Flags().StringP("output", "o", ".", "directory in which the project directory is created")
 	rootCmd.AddCommand(initCmd)
 }
 
 func runInit(cmd *cobra.Command, args []string) error {
-	tmpl, _ := cmd.Flags().GetString("template")
-	name, _ := cmd.Flags().GetString("name")
+	template, _ := cmd.Flags().GetString("template")
 	output, _ := cmd.Flags().GetString("output")
 
-	if tmpl != "microservice" && tmpl != "api" {
-		return fmt.Errorf("unsupported template %q; use 'microservice' or 'api'", tmpl)
+	dir := filepath.Join(output, args[0])
+	files, err := scaffold.Create(template, args[0], dir)
+	if err != nil {
+		return err
 	}
-	if name == "" {
-		return fmt.Errorf("--name is required")
+	for _, f := range files {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "created", f)
 	}
-
-	projectDir := filepath.Join(output, name)
-	fmt.Printf("Scaffolding %q project %q in %s\n", tmpl, name, projectDir)
-
-	switch tmpl {
-	case "microservice":
-		return scaffoldMicroservice(projectDir, name)
-	case "api":
-		return scaffoldAPI(projectDir, name)
-	default:
-		return fmt.Errorf("unknown template: %s", tmpl)
-	}
-}
-
-func scaffoldMicroservice(dir, name string) error {
-	dirs := []string{
-		filepath.Join(dir, "cmd", name),
-		filepath.Join(dir, "internal", "handler"),
-		filepath.Join(dir, "internal", "service"),
-		filepath.Join(dir, "internal", "repository"),
-		filepath.Join(dir, "configs"),
-		filepath.Join(dir, "deployments"),
-		filepath.Join(dir, "migrations"),
-	}
-
-	for _, d := range dirs {
-		if err := os.MkdirAll(d, 0755); err != nil {
-			return fmt.Errorf("failed to create directory %s: %w", d, err)
-		}
-	}
-
-	files := map[string]string{
-		filepath.Join(dir, "cmd", name, "main.go"): fmt.Sprintf(
-			"package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Starting %s service...\")\n}\n", name),
-		filepath.Join(dir, "Dockerfile"): fmt.Sprintf(
-			"FROM golang:1.22-alpine AS builder\nWORKDIR /app\nCOPY . .\nRUN go build -o /%s ./cmd/%s\n\nFROM alpine:3.19\nCOPY --from=builder /%s /%s\nENTRYPOINT [\"/%s\"]\n", name, name, name, name, name),
-		filepath.Join(dir, "configs", "config.yaml"):     fmt.Sprintf("service:\n  name: %s\n  port: 8080\n", name),
-		filepath.Join(dir, "deployments", "docker-compose.yaml"): fmt.Sprintf("version: \"3.8\"\nservices:\n  %s:\n    build: .\n    ports:\n      - \"8080:8080\"\n", name),
-	}
-
-	return writeFiles(files)
-}
-
-func scaffoldAPI(dir, name string) error {
-	dirs := []string{
-		filepath.Join(dir, "cmd", name),
-		filepath.Join(dir, "internal", "api"),
-		filepath.Join(dir, "internal", "middleware"),
-		filepath.Join(dir, "internal", "models"),
-		filepath.Join(dir, "configs"),
-	}
-
-	for _, d := range dirs {
-		if err := os.MkdirAll(d, 0755); err != nil {
-			return fmt.Errorf("failed to create directory %s: %w", d, err)
-		}
-	}
-
-	files := map[string]string{
-		filepath.Join(dir, "cmd", name, "main.go"): fmt.Sprintf(
-			"package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Starting %s API server...\")\n}\n", name),
-		filepath.Join(dir, "Dockerfile"): fmt.Sprintf(
-			"FROM golang:1.22-alpine AS builder\nWORKDIR /app\nCOPY . .\nRUN go build -o /%s ./cmd/%s\n\nFROM alpine:3.19\nCOPY --from=builder /%s /%s\nENTRYPOINT [\"/%s\"]\n", name, name, name, name, name),
-		filepath.Join(dir, "configs", "config.yaml"): fmt.Sprintf("api:\n  name: %s\n  port: 8080\n  version: v1\n", name),
-	}
-
-	return writeFiles(files)
-}
-
-// writeFiles creates files with the given content map.
-func writeFiles(files map[string]string) error {
-	for path, content := range files {
-		dir := filepath.Dir(path)
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return fmt.Errorf("failed to create directory for %s: %w", path, err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-			return fmt.Errorf("failed to write %s: %w", path, err)
-		}
-		fmt.Printf("  Created: %s\n", path)
-	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\nNext: cd %s && cp .env.example .env && make docker-run\n", dir)
 	return nil
 }

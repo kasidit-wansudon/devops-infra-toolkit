@@ -1,61 +1,37 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 
-	"github.com/kasidit-wansudon/devops-infra-toolkit/cli/internal/config"
 	"github.com/kasidit-wansudon/devops-infra-toolkit/cli/internal/docker"
 )
 
 var logsCmd = &cobra.Command{
-	Use:   "logs",
-	Short: "Fetch and stream service logs",
-	Long:  `Connect to Docker and retrieve logs for a specified service container.`,
+	Use:   "logs <service>",
+	Short: "Show the logs of a service",
+	Args:  cobra.ExactArgs(1),
 	RunE:  runLogs,
 }
 
 func init() {
-	logsCmd.Flags().StringP("service", "s", "", "name of the service (required)")
-	logsCmd.Flags().BoolP("follow", "f", false, "follow log output")
-	logsCmd.Flags().IntP("tail", "n", 100, "number of recent log lines to show")
-	logsCmd.Flags().String("since", "", "show logs since timestamp (e.g. 2024-01-01T00:00:00)")
-
-	_ = logsCmd.MarkFlagRequired("service")
-
+	logsCmd.Flags().BoolP("follow", "f", false, "keep showing new lines")
+	logsCmd.Flags().IntP("tail", "n", 100, "number of recent lines to show")
+	logsCmd.Flags().String("since", "", "only newer lines, for example 10m or 2026-01-31T00:00:00Z")
 	rootCmd.AddCommand(logsCmd)
 }
 
 func runLogs(cmd *cobra.Command, args []string) error {
-	service, _ := cmd.Flags().GetString("service")
 	follow, _ := cmd.Flags().GetBool("follow")
 	tail, _ := cmd.Flags().GetInt("tail")
 	since, _ := cmd.Flags().GetString("since")
 
-	if service == "" {
-		return fmt.Errorf("--service flag is required")
-	}
-
-	// Load config to determine Docker host.
-	cfg, _ := config.Load()
-	dockerHost := ""
-	if cfg != nil {
-		if svc, err := cfg.GetService(service); err == nil && svc.Host != "" {
-			dockerHost = svc.Host
-		}
-	}
-
-	client := docker.NewClient(dockerHost)
-
-	fmt.Printf("Fetching logs for service %q (tail=%d, follow=%v, since=%q)\n", service, tail, follow, since)
-	fmt.Println("---")
-
-	output, err := client.GetLogs(service, tail, follow)
+	cfg, err := loadConfig()
 	if err != nil {
-		return fmt.Errorf("failed to get logs for %s: %w", service, err)
+		return err
 	}
-
-	fmt.Println(output)
-	return nil
+	svc, err := cfg.GetService(args[0])
+	if err != nil {
+		return err
+	}
+	return docker.NewClient(svc.Host).Logs(cmd.Context(), args[0], tail, since, follow, cmd.OutOrStdout(), cmd.ErrOrStderr())
 }

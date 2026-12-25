@@ -6,10 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -19,18 +23,21 @@ const secretsFileName = ".infra-secrets.json"
 var secretsCmd = &cobra.Command{
 	Use:   "secrets",
 	Short: "Manage encrypted secrets",
-	Long:  `Set, get, list, and delete encrypted secrets using AES-256-GCM.`,
+	Long: `Keep secrets in .infra-secrets.json in the current directory, encrypted with
+AES-256-GCM. The file can be committed, the key must not be. Create a key with
+
+  openssl rand -hex 32 > infra.key && chmod 600 infra.key`,
 }
 
 var secretsSetCmd = &cobra.Command{
-	Use:   "set [name] [value]",
-	Short: "Set a secret",
-	Args:  cobra.ExactArgs(2),
+	Use:   "set <name>",
+	Short: "Set a secret; the value is read from standard input",
+	Args:  cobra.ExactArgs(1),
 	RunE:  runSecretsSet,
 }
 
 var secretsGetCmd = &cobra.Command{
-	Use:   "get [name]",
+	Use:   "get <name>",
 	Short: "Get a secret value",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runSecretsGet,
@@ -39,19 +46,22 @@ var secretsGetCmd = &cobra.Command{
 var secretsListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List all secret names",
+	Args:  cobra.NoArgs,
 	RunE:  runSecretsList,
 }
 
 var secretsDeleteCmd = &cobra.Command{
-	Use:   "delete [name]",
+	Use:   "delete <name>",
 	Short: "Delete a secret",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runSecretsDelete,
 }
 
 func init() {
-	secretsCmd.PersistentFlags().String("key-file", "", "path to the encryption key file (32 bytes, hex-encoded)")
-	_ = secretsCmd.MarkPersistentFlagRequired("key-file")
+	for _, c := range []*cobra.Command{secretsSetCmd, secretsGetCmd} {
+		c.Flags().String("key-file", "", "file with the encryption key (32 bytes, hex-encoded)")
+		_ = c.MarkFlagRequired("key-file")
+	}
 
 	secretsCmd.AddCommand(secretsSetCmd)
 	secretsCmd.AddCommand(secretsGetCmd)
@@ -59,6 +69,10 @@ func init() {
 	secretsCmd.AddCommand(secretsDeleteCmd)
 
 	rootCmd.AddCommand(secretsCmd)
+}
+
+func printer(cmd *cobra.Command) func(format string, args ...any) {
+	return func(format string, args ...any) { _, _ = fmt.Fprintf(cmd.OutOrStdout(), format, args...) }
 }
 
 // secretStore represents the on-disk secrets file.
@@ -107,13 +121,7 @@ func loadKey(keyFilePath string) ([]byte, error) {
 		return nil, fmt.Errorf("failed to read key file: %w", err)
 	}
 
-	// Trim whitespace/newlines.
-	hexStr := string(data)
-	for len(hexStr) > 0 && (hexStr[len(hexStr)-1] == '\n' || hexStr[len(hexStr)-1] == '\r' || hexStr[len(hexStr)-1] == ' ') {
-		hexStr = hexStr[:len(hexStr)-1]
-	}
-
-	key, err := hex.DecodeString(hexStr)
+	key, err := hex.DecodeString(strings.TrimSpace(string(data)))
 	if err != nil {
 		return nil, fmt.Errorf("key file must contain hex-encoded bytes: %w", err)
 	}
@@ -175,9 +183,18 @@ func decrypt(key []byte, ciphertextHex string) (string, error) {
 }
 
 func runSecretsSet(cmd *cobra.Command, args []string) error {
+	out := printer(cmd)
 	keyFile, _ := cmd.Flags().GetString("key-file")
 	name := args[0]
-	value := args[1]
+
+	input, err := io.ReadAll(cmd.InOrStdin())
+	if err != nil {
+		return fmt.Errorf("read value: %w", err)
+	}
+	value := strings.TrimRight(string(input), "\r\n")
+	if value == "" {
+		return errors.New("no value on standard input")
+	}
 
 	key, err := loadKey(keyFile)
 	if err != nil {
@@ -199,11 +216,12 @@ func runSecretsSet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	fmt.Printf("Secret %q saved successfully.\n", name)
+	out("Secret %q saved successfully.\n", name)
 	return nil
 }
 
 func runSecretsGet(cmd *cobra.Command, args []string) error {
+	out := printer(cmd)
 	keyFile, _ := cmd.Flags().GetString("key-file")
 	name := args[0]
 
@@ -227,29 +245,31 @@ func runSecretsGet(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("decryption failed: %w", err)
 	}
 
-	fmt.Println(plaintext)
+	out("%s\n", plaintext)
 	return nil
 }
 
 func runSecretsList(cmd *cobra.Command, args []string) error {
+	out := printer(cmd)
 	store, err := loadSecretStore()
 	if err != nil {
 		return err
 	}
 
 	if len(store) == 0 {
-		fmt.Println("No secrets stored.")
+		out("No secrets stored.\n")
 		return nil
 	}
 
-	fmt.Println("Stored secrets:")
-	for name := range store {
-		fmt.Printf("  - %s\n", name)
+	out("Stored secrets:\n")
+	for _, name := range slices.Sorted(maps.Keys(store)) {
+		out("  - %s\n", name)
 	}
 	return nil
 }
 
 func runSecretsDelete(cmd *cobra.Command, args []string) error {
+	out := printer(cmd)
 	name := args[0]
 
 	store, err := loadSecretStore()
@@ -266,6 +286,6 @@ func runSecretsDelete(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	fmt.Printf("Secret %q deleted.\n", name)
+	out("Secret %q deleted.\n", name)
 	return nil
 }

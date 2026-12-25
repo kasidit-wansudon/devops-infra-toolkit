@@ -1,0 +1,38 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestCreateItem(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"name":"lamp"}`:  http.StatusCreated,
+		`{"name":""}`:      http.StatusBadRequest,
+		`{"colour":"red"}`: http.StatusBadRequest,
+	} {
+		rec := httptest.NewRecorder()
+		createItem(rec, httptest.NewRequest(http.MethodPost, "/api/v1/items", strings.NewReader(body)))
+		if rec.Code != want {
+			t.Errorf("%s: got %d, want %d", body, rec.Code, want)
+		}
+	}
+}
+
+func TestCORSOnlyForAllowedOrigins(t *testing.T) {
+	handler := corsMiddleware("https://a.example, https://b.example")(http.HandlerFunc(healthHandler))
+	for origin, want := range map[string]string{
+		"https://b.example":    "https://b.example",
+		"https://evil.example": "",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != want {
+			t.Errorf("%s: got %q, want %q", origin, got, want)
+		}
+	}
+}

@@ -1,79 +1,98 @@
+// Package config reads the infra-cli configuration file.
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
 
 	"github.com/spf13/viper"
 )
 
-// ServiceConfig holds configuration for an individual service.
+// ServiceConfig describes one container.
 type ServiceConfig struct {
-	Name        string `mapstructure:"name"`
-	Image       string `mapstructure:"image"`
-	Port        int    `mapstructure:"port"`
-	HealthURL   string `mapstructure:"health_url"`
-	Host        string `mapstructure:"host"`
-	Replicas    int    `mapstructure:"replicas"`
-	Environment string `mapstructure:"environment"`
-}
-
-// TerraformConfig holds Terraform-related settings.
-type TerraformConfig struct {
-	WorkDir    string            `mapstructure:"work_dir"`
-	Backend    string            `mapstructure:"backend"`
-	VarFile    string            `mapstructure:"var_file"`
-	Variables  map[string]string `mapstructure:"variables"`
-	AutoApprove bool            `mapstructure:"auto_approve"`
-}
-
-// DockerRegistryConfig holds Docker registry settings.
-type DockerRegistryConfig struct {
-	URL      string `mapstructure:"url"`
-	Username string `mapstructure:"username"`
-	Password string `mapstructure:"password"`
-}
-
-// SSHHostConfig holds SSH connection settings for a host.
-type SSHHostConfig struct {
-	Host       string `mapstructure:"host"`
-	Port       int    `mapstructure:"port"`
-	User       string `mapstructure:"user"`
-	KeyFile    string `mapstructure:"key_file"`
-	Password   string `mapstructure:"password"`
+	// Image without a tag, for example ghcr.io/you/api.
+	Image string `mapstructure:"image"`
+	// Host is the Docker host, for example ssh://deploy@server1. Empty means the
+	// local Docker.
+	Host string `mapstructure:"host"`
+	// Ports as in "docker run -p", for example "8080:8080".
+	Ports []string `mapstructure:"ports"`
+	// Env as "NAME=value". Keep secrets in EnvFile.
+	Env     []string `mapstructure:"env"`
+	EnvFile string   `mapstructure:"env_file"`
+	// HealthURL has to answer with 2xx once the service is up.
+	HealthURL string `mapstructure:"health_url"`
 }
 
 // InfraConfig is the top-level configuration struct for infra-cli.
 type InfraConfig struct {
-	Environment    string                    `mapstructure:"environment"`
-	Services       map[string]ServiceConfig  `mapstructure:"services"`
-	Terraform      TerraformConfig           `mapstructure:"terraform"`
-	DockerRegistry DockerRegistryConfig      `mapstructure:"docker_registry"`
-	SSHHosts       map[string]SSHHostConfig  `mapstructure:"ssh_hosts"`
+	Services map[string]ServiceConfig `mapstructure:"services"`
 }
 
-// Load reads the configuration from Viper and unmarshals it into InfraConfig.
-func Load() (*InfraConfig, error) {
+// Load reads the given file, or .infra-cli.yaml from the current or the home
+// directory. Unknown settings are an error, so that a typo does not go unnoticed.
+func Load(file string) (*InfraConfig, error) {
+	v := viper.New()
+	if file != "" {
+		v.SetConfigFile(file)
+	} else {
+		v.AddConfigPath(".")
+		if home, err := os.UserHomeDir(); err == nil {
+			v.AddConfigPath(home)
+		}
+		v.SetConfigType("yaml")
+		v.SetConfigName(".infra-cli")
+	}
+
+	if err := v.ReadInConfig(); err != nil {
+		var notFound viper.ConfigFileNotFoundError
+		if errors.As(err, &notFound) {
+			return nil, errors.New("no .infra-cli.yaml found here or in the home directory; name one with --config")
+		}
+		return nil, fmt.Errorf("read config: %w", err)
+	}
 	cfg := &InfraConfig{}
-	if err := viper.Unmarshal(cfg); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+	if err := v.UnmarshalExact(cfg); err != nil {
+		return nil, fmt.Errorf("read config %s: %w", v.ConfigFileUsed(), err)
+	}
+	for name, svc := range cfg.Services {
+		if svc.Image == "" {
+			return nil, fmt.Errorf("service %q has no image", name)
+		}
 	}
 	return cfg, nil
 }
 
 // GetService returns the ServiceConfig for a given service name.
 func (c *InfraConfig) GetService(name string) (*ServiceConfig, error) {
-	svc, ok := c.Services[name]
+	svc, ok := c.Services[strings.ToLower(name)] // viper stores keys in lower case
 	if !ok {
-		return nil, fmt.Errorf("service %q not found in configuration", name)
+		return nil, fmt.Errorf("service %q is not in the configuration (known: %s)", name, strings.Join(c.Names(), ", "))
 	}
 	return &svc, nil
 }
 
-// GetSSHHost returns the SSHHostConfig for a given host alias.
-func (c *InfraConfig) GetSSHHost(alias string) (*SSHHostConfig, error) {
-	host, ok := c.SSHHosts[alias]
-	if !ok {
-		return nil, fmt.Errorf("SSH host %q not found in configuration", alias)
+// Names returns all service names in alphabetical order.
+func (c *InfraConfig) Names() []string {
+	names := make([]string, 0, len(c.Services))
+	for name := range c.Services {
+		names = append(names, name)
 	}
-	return &host, nil
+	sort.Strings(names)
+	return names
+}
+
+// HostName returns the name of the machine the service runs on.
+func (s *ServiceConfig) HostName() string {
+	if s.Host == "" {
+		return "localhost"
+	}
+	if u, err := url.Parse(s.Host); err == nil && u.Hostname() != "" {
+		return u.Hostname()
+	}
+	return s.Host
 }

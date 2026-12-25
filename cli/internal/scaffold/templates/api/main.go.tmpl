@@ -27,7 +27,7 @@ type Config struct {
 func LoadConfig() Config {
 	return Config{
 		Port:            getEnv("PORT", "8080"),
-		ServiceName:     getEnv("SERVICE_NAME", "api"),
+		ServiceName:     getEnv("SERVICE_NAME", "__NAME__"),
 		LogLevel:        getEnv("LOG_LEVEL", "info"),
 		AllowedOrigins:  getEnv("ALLOWED_ORIGINS", "*"),
 		ShutdownTimeout: getDurationEnv("SHUTDOWN_TIMEOUT", 15*time.Second),
@@ -63,8 +63,8 @@ func respondError(w http.ResponseWriter, status int, message string) {
 }
 
 // decodeJSON decodes a JSON request body into the given target struct.
-func decodeJSON(r *http.Request, target any) error {
-	decoder := json.NewDecoder(r.Body)
+func decodeJSON(w http.ResponseWriter, r *http.Request, target any) error {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(target)
 }
@@ -117,7 +117,7 @@ func createItem(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name string `json:"name"`
 	}
-	if err := decodeJSON(r, &input); err != nil {
+	if err := decodeJSON(w, r, &input); err != nil {
 		respondError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
@@ -147,7 +147,7 @@ func updateItem(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name string `json:"name"`
 	}
-	if err := decodeJSON(r, &input); err != nil {
+	if err := decodeJSON(w, r, &input); err != nil {
 		respondError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
@@ -219,7 +219,11 @@ func corsMiddleware(allowedOrigins string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := r.Header.Get("Origin")
 
-			if allowedOrigins == "*" || containsOrigin(allowedOrigins, origin) {
+			w.Header().Add("Vary", "Origin")
+			switch {
+			case allowedOrigins == "*":
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			case origin != "" && containsOrigin(allowedOrigins, origin):
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")

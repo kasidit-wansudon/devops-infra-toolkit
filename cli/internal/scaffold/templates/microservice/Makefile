@@ -1,6 +1,6 @@
 .PHONY: build test lint docker-build docker-run clean help
 
-APP_NAME ?= api-server
+APP_NAME ?= __NAME__
 DOCKER_TAG ?= latest
 
 ## build: Compile the Go binary
@@ -14,10 +14,10 @@ test:
 	go test ./... -v -race -coverprofile=coverage.out -covermode=atomic
 	go tool cover -func=coverage.out
 
-## lint: Run golangci-lint
+## lint: Run go vet
 lint:
 	@echo "Running linter..."
-	golangci-lint run --timeout=5m
+	go vet ./...
 
 ## docker-build: Build the Docker image
 docker-build:
@@ -33,7 +33,7 @@ docker-run:
 clean:
 	@echo "Cleaning up..."
 	rm -rf bin/ coverage.out
-	docker compose down -v --remove-orphans 2>/dev/null || true
+	docker compose down --remove-orphans 2>/dev/null || true
 
 ## help: Show this help message
 help:
