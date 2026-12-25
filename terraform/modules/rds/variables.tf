@@ -8,9 +8,9 @@ variable "identifier" {
 }
 
 variable "engine_version" {
-  description = "PostgreSQL engine version (e.g., 15.4, 16.1)"
+  description = "PostgreSQL version; the major version alone (\"16\") lets AWS choose the minor one"
   type        = string
-  default     = "16.1"
+  default     = "16"
 }
 
 variable "instance_class" {
@@ -47,17 +47,6 @@ variable "username" {
   validation {
     condition     = can(regex("^[a-zA-Z][a-zA-Z0-9_]*$", var.username))
     error_message = "Username must start with a letter and contain only alphanumeric characters and underscores."
-  }
-}
-
-variable "password" {
-  description = "Master password for the database (should be stored in secrets manager)"
-  type        = string
-  sensitive   = true
-
-  validation {
-    condition     = length(var.password) >= 8
-    error_message = "Password must be at least 8 characters long."
   }
 }
 

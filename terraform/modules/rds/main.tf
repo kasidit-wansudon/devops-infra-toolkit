@@ -5,12 +5,12 @@
 # -----------------------------------------------------------------------------
 
 terraform {
-  required_version = ">= 1.0"
+  required_version = ">= 1.9"
 
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 6.0"
     }
   }
 }
@@ -131,8 +131,11 @@ resource "aws_db_instance" "main" {
   # Database settings
   db_name  = var.db_name
   username = var.username
-  password = var.password
   port     = 5432
+
+  # AWS creates the password, keeps it in Secrets Manager and rotates it. It is
+  # never part of the Terraform state.
+  manage_master_user_password = true
 
   # Network
   db_subnet_group_name   = aws_db_subnet_group.main.name
@@ -156,8 +159,8 @@ resource "aws_db_instance" "main" {
   performance_insights_retention_period = 7
 
   # Deletion protection — enabled in production
-  deletion_protection       = var.environment == "production" ? true : false
-  skip_final_snapshot       = var.environment == "production" ? false : true
+  deletion_protection       = var.environment == "production"
+  skip_final_snapshot       = var.environment != "production"
   final_snapshot_identifier = var.environment == "production" ? "${local.name_prefix}-final-snapshot" : null
 
   # Upgrades
@@ -167,8 +170,4 @@ resource "aws_db_instance" "main" {
   tags = merge(local.common_tags, {
     Name = local.name_prefix
   })
-
-  lifecycle {
-    ignore_changes = [password]
-  }
 }

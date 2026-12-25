@@ -5,12 +5,12 @@
 # -----------------------------------------------------------------------------
 
 terraform {
-  required_version = ">= 1.0"
+  required_version = ">= 1.9"
 
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 6.0"
     }
   }
 }
@@ -102,32 +102,32 @@ resource "aws_elasticache_parameter_group" "main" {
 }
 
 # -----------------------------------------------------------------------------
-# ElastiCache Redis Cluster
+# ElastiCache Redis — encrypted, with failover if there is more than one node
 # -----------------------------------------------------------------------------
-resource "aws_elasticache_cluster" "main" {
-  cluster_id           = local.name_prefix
+resource "aws_elasticache_replication_group" "main" {
+  replication_group_id = local.name_prefix
+  description          = "Redis for ${local.name_prefix}"
   engine               = "redis"
   engine_version       = var.engine_version
   node_type            = var.node_type
-  num_cache_nodes      = var.num_cache_nodes
+  num_cache_clusters   = var.num_cache_nodes
   port                 = var.port
   parameter_group_name = aws_elasticache_parameter_group.main.name
   subnet_group_name    = aws_elasticache_subnet_group.main.name
   security_group_ids   = [aws_security_group.redis.id]
 
-  # Maintenance and snapshots
-  maintenance_window       = "sun:05:00-sun:06:00"
-  snapshot_window          = "03:00-04:00"
-  snapshot_retention_limit = var.environment == "production" ? 7 : 1
+  automatic_failover_enabled = var.num_cache_nodes > 1
+  multi_az_enabled           = var.num_cache_nodes > 1
 
-  # Notifications
-  notification_topic_arn = null
+  # Clients have to connect with TLS (rediss://)
+  at_rest_encryption_enabled = true
+  transit_encryption_enabled = true
 
-  # Auto minor version upgrades
+  maintenance_window         = "sun:05:00-sun:06:00"
+  snapshot_window            = "03:00-04:00"
+  snapshot_retention_limit   = var.environment == "production" ? 7 : 1
   auto_minor_version_upgrade = true
-
-  # Apply changes immediately in non-production environments
-  apply_immediately = var.environment != "production"
+  apply_immediately          = var.environment != "production"
 
   tags = merge(local.common_tags, {
     Name = local.name_prefix

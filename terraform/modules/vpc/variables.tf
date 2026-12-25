@@ -35,6 +35,11 @@ variable "public_subnet_cidrs" {
     condition     = length(var.public_subnet_cidrs) >= 2
     error_message = "At least 2 public subnet CIDRs are required for high availability."
   }
+
+  validation {
+    condition     = length(var.public_subnet_cidrs) == length(var.availability_zones)
+    error_message = "Give one public subnet CIDR per availability zone."
+  }
 }
 
 variable "private_subnet_cidrs" {
@@ -44,6 +49,11 @@ variable "private_subnet_cidrs" {
   validation {
     condition     = length(var.private_subnet_cidrs) >= 2
     error_message = "At least 2 private subnet CIDRs are required for high availability."
+  }
+
+  validation {
+    condition     = length(var.private_subnet_cidrs) == length(var.availability_zones)
+    error_message = "Give one private subnet CIDR per availability zone."
   }
 }
 
@@ -55,4 +65,10 @@ variable "availability_zones" {
     condition     = length(var.availability_zones) >= 2
     error_message = "At least 2 availability zones are required for high availability."
   }
+}
+
+variable "single_nat_gateway" {
+  description = "One NAT gateway for all zones (cheaper) instead of one per zone (survives the loss of a zone)"
+  type        = bool
+  default     = true
 }

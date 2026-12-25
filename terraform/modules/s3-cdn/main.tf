@@ -1,17 +1,17 @@
 # -----------------------------------------------------------------------------
 # S3-CDN Module
 # Creates an S3 bucket with versioning and encryption, a CloudFront
-# distribution with Origin Access Identity (OAI), and an optional
+# distribution with Origin Access Control (OAC), and an optional
 # Route53 DNS record for custom domain support.
 # -----------------------------------------------------------------------------
 
 terraform {
-  required_version = ">= 1.0"
+  required_version = ">= 1.9"
 
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 6.0"
     }
   }
 }
@@ -96,6 +96,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
     id     = "cleanup-old-versions"
     status = "Enabled"
 
+    filter {}
+
     noncurrent_version_expiration {
       noncurrent_days = 30
     }
@@ -103,13 +105,16 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
 }
 
 # -----------------------------------------------------------------------------
-# CloudFront Origin Access Identity — secures S3 access through CloudFront
+# CloudFront Origin Access Control — only this distribution can read the bucket
 # -----------------------------------------------------------------------------
-resource "aws_cloudfront_origin_access_identity" "main" {
-  comment = "OAI for ${var.bucket_name}"
+resource "aws_cloudfront_origin_access_control" "main" {
+  name                              = var.bucket_name
+  description                       = "Access to ${var.bucket_name}"
+  origin_access_control_origin_type = "s3"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
 }
 
-# S3 bucket policy granting read access to CloudFront OAI
 resource "aws_s3_bucket_policy" "main" {
   bucket = aws_s3_bucket.main.id
 
@@ -117,18 +122,24 @@ resource "aws_s3_bucket_policy" "main" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "AllowCloudFrontOAI"
-        Effect = "Allow"
-        Principal = {
-          AWS = aws_cloudfront_origin_access_identity.main.iam_arn
+        Sid       = "AllowCloudFront"
+        Effect    = "Allow"
+        Principal = { Service = "cloudfront.amazonaws.com" }
+        Action    = "s3:GetObject"
+        Resource  = "${aws_s3_bucket.main.arn}/*"
+        Condition = {
+          StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.main.arn }
         }
-        Action   = "s3:GetObject"
-        Resource = "${aws_s3_bucket.main.arn}/*"
       }
     ]
   })
 
   depends_on = [aws_s3_bucket_public_access_block.main]
+}
+
+# "Managed-CachingOptimized", provided by AWS
+data "aws_cloudfront_cache_policy" "optimized" {
+  name = "Managed-CachingOptimized"
 }
 
 # -----------------------------------------------------------------------------
@@ -143,12 +154,9 @@ resource "aws_cloudfront_distribution" "main" {
   aliases             = local.aliases
 
   origin {
-    domain_name = aws_s3_bucket.main.bucket_regional_domain_name
-    origin_id   = local.s3_origin_id
-
-    s3_origin_config {
-      origin_access_identity = aws_cloudfront_origin_access_identity.main.cloudfront_access_identity_path
-    }
+    domain_name              = aws_s3_bucket.main.bucket_regional_domain_name
+    origin_id                = local.s3_origin_id
+    origin_access_control_id = aws_cloudfront_origin_access_control.main.id
   }
 
   default_cache_behavior {
@@ -157,19 +165,7 @@ resource "aws_cloudfront_distribution" "main" {
     target_origin_id       = local.s3_origin_id
     viewer_protocol_policy = "redirect-to-https"
     compress               = true
-
-    # Cache TTL settings
-    min_ttl     = 0
-    default_ttl = 3600
-    max_ttl     = 86400
-
-    forwarded_values {
-      query_string = false
-
-      cookies {
-        forward = "none"
-      }
-    }
+    cache_policy_id        = data.aws_cloudfront_cache_policy.optimized.id
   }
 
   # Custom error response for SPA routing — serve index.html for 404s

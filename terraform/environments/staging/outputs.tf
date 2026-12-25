@@ -20,9 +20,9 @@ output "private_subnet_ids" {
   value       = module.vpc.private_subnet_ids
 }
 
-output "nat_gateway_ip" {
-  description = "Public IP of the NAT gateway"
-  value       = module.vpc.nat_gateway_ip
+output "nat_gateway_ips" {
+  description = "Public IPs of the NAT gateways"
+  value       = module.vpc.nat_gateway_ips
 }
 
 # --- ECS ---
@@ -62,6 +62,11 @@ output "rds_port" {
 output "rds_db_name" {
   description = "Name of the default database"
   value       = module.rds.db_name
+}
+
+output "rds_secret_arn" {
+  description = "Secrets Manager secret with the database user and password"
+  value       = module.rds.secret_arn
 }
 
 # --- Redis ---

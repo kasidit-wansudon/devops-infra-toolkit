@@ -27,6 +27,16 @@ variable "acm_certificate_arn" {
   description = "ARN of the ACM certificate for HTTPS (required if domain_name is set, must be in us-east-1)"
   type        = string
   default     = ""
+
+  validation {
+    condition     = (var.domain_name == "") == (var.acm_certificate_arn == "")
+    error_message = "Set domain_name and acm_certificate_arn together, or neither."
+  }
+
+  validation {
+    condition     = var.acm_certificate_arn == "" || startswith(var.acm_certificate_arn, "arn:aws:acm:us-east-1:")
+    error_message = "CloudFront only accepts certificates from us-east-1."
+  }
 }
 
 variable "price_class" {

@@ -51,7 +51,13 @@ variable "container_port" {
 variable "health_check_path" {
   description = "Health check endpoint path"
   type        = string
-  default     = "/health"
+  default     = "/healthz"
+}
+
+variable "alb_certificate_arn" {
+  description = "ACM certificate for the load balancer (empty: HTTP only)"
+  type        = string
+  default     = ""
 }
 
 # --- RDS ---
@@ -59,7 +65,7 @@ variable "health_check_path" {
 variable "rds_engine_version" {
   description = "PostgreSQL engine version"
   type        = string
-  default     = "16.1"
+  default     = "16"
 }
 
 variable "db_name" {
@@ -72,11 +78,6 @@ variable "db_username" {
   type        = string
 }
 
-variable "db_password" {
-  description = "Master password for the database"
-  type        = string
-  sensitive   = true
-}
 
 # --- Redis ---
 

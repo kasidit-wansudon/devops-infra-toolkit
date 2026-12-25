@@ -5,12 +5,12 @@
 # -----------------------------------------------------------------------------
 
 terraform {
-  required_version = ">= 1.0"
+  required_version = ">= 1.9"
 
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 6.0"
     }
   }
 }
@@ -26,6 +26,8 @@ locals {
   }
 
   name_prefix = "${var.project_name}-${var.environment}"
+
+  nat_count = var.single_nat_gateway ? 1 : length(var.availability_zones)
 }
 
 # -----------------------------------------------------------------------------
@@ -86,13 +88,14 @@ resource "aws_subnet" "private" {
 }
 
 # -----------------------------------------------------------------------------
-# Elastic IP for NAT Gateway
+# Elastic IPs for the NAT gateways
 # -----------------------------------------------------------------------------
 resource "aws_eip" "nat" {
+  count  = local.nat_count
   domain = "vpc"
 
   tags = merge(local.common_tags, {
-    Name = "${local.name_prefix}-nat-eip"
+    Name = "${local.name_prefix}-nat-eip-${count.index}"
   })
 
   depends_on = [aws_internet_gateway.main]
@@ -100,14 +103,16 @@ resource "aws_eip" "nat" {
 
 # -----------------------------------------------------------------------------
 # NAT Gateway — allows private subnets to access the internet (outbound only)
-# Placed in the first public subnet for cost efficiency
+# One for all zones is cheaper; one per zone keeps working if a zone fails
 # -----------------------------------------------------------------------------
 resource "aws_nat_gateway" "main" {
-  allocation_id = aws_eip.nat.id
-  subnet_id     = aws_subnet.public[0].id
+  count = local.nat_count
+
+  allocation_id = aws_eip.nat[count.index].id
+  subnet_id     = aws_subnet.public[count.index].id
 
   tags = merge(local.common_tags, {
-    Name = "${local.name_prefix}-nat-gw"
+    Name = "${local.name_prefix}-nat-gw-${count.index}"
   })
 
   depends_on = [aws_internet_gateway.main]
@@ -138,27 +143,30 @@ resource "aws_route_table_association" "public" {
 }
 
 # -----------------------------------------------------------------------------
-# Private Route Table — routes internet-bound traffic via NAT Gateway
+# Private Route Tables — route internet-bound traffic via NAT Gateway
 # -----------------------------------------------------------------------------
 resource "aws_route_table" "private" {
+  count  = local.nat_count
   vpc_id = aws_vpc.main.id
 
   tags = merge(local.common_tags, {
-    Name = "${local.name_prefix}-private-rt"
+    Name = "${local.name_prefix}-private-rt-${count.index}"
   })
 }
 
 resource "aws_route" "private_nat" {
-  route_table_id         = aws_route_table.private.id
+  count = local.nat_count
+
+  route_table_id         = aws_route_table.private[count.index].id
   destination_cidr_block = "0.0.0.0/0"
-  nat_gateway_id         = aws_nat_gateway.main.id
+  nat_gateway_id         = aws_nat_gateway.main[count.index].id
 }
 
 resource "aws_route_table_association" "private" {
   count = length(var.availability_zones)
 
   subnet_id      = aws_subnet.private[count.index].id
-  route_table_id = aws_route_table.private.id
+  route_table_id = aws_route_table.private[var.single_nat_gateway ? 0 : count.index].id
 }
 
 # -----------------------------------------------------------------------------
@@ -239,14 +247,12 @@ resource "aws_iam_role_policy" "flow_log" {
     Statement = [
       {
         Action = [
-          "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents",
-          "logs:DescribeLogGroups",
           "logs:DescribeLogStreams"
         ]
         Effect   = "Allow"
-        Resource = "*"
+        Resource = "${aws_cloudwatch_log_group.flow_log.arn}:*"
       }
     ]
   })

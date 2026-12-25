@@ -17,9 +17,9 @@ output "private_subnet_ids" {
   value       = aws_subnet.private[*].id
 }
 
-output "nat_gateway_ip" {
-  description = "Public IP address of the NAT gateway"
-  value       = aws_eip.nat.public_ip
+output "nat_gateway_ips" {
+  description = "Public IP addresses from which the private subnets reach the internet"
+  value       = aws_eip.nat[*].public_ip
 }
 
 output "default_security_group_id" {

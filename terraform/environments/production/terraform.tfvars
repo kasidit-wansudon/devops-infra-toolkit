@@ -14,13 +14,14 @@ availability_zones   = ["us-east-1a", "us-east-1b"]
 # --- ECS ---
 container_image   = "123456789012.dkr.ecr.us-east-1.amazonaws.com/myapp:latest"
 container_port    = 8080
-health_check_path = "/health"
+health_check_path = "/healthz"
+# alb_certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/..."
 
 # --- RDS ---
-rds_engine_version = "16.1"
+rds_engine_version = "16"
 db_name            = "myapp_production"
 db_username        = "myapp_admin"
-# db_password is intentionally omitted — set via TF_VAR_db_password or -var flag
+# AWS creates the password and keeps it in Secrets Manager
 
 # --- Redis ---
 redis_engine_version = "7.1"

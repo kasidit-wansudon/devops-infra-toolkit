@@ -17,9 +17,32 @@ variable "vpc_id" {
   type        = string
 }
 
-variable "subnet_ids" {
-  description = "List of subnet IDs for the ECS service and ALB"
+variable "public_subnet_ids" {
+  description = "Public subnets for the load balancer"
   type        = list(string)
+}
+
+variable "private_subnet_ids" {
+  description = "Private subnets for the tasks"
+  type        = list(string)
+}
+
+variable "certificate_arn" {
+  description = "ACM certificate for HTTPS, in the region of the load balancer. Empty: plain HTTP only"
+  type        = string
+  default     = ""
+}
+
+variable "environment_variables" {
+  description = "Environment variables of the container"
+  type        = map(string)
+  default     = {}
+}
+
+variable "secrets" {
+  description = "Environment variables from Secrets Manager: name => ARN, or ARN:key:: for one key"
+  type        = map(string)
+  default     = {}
 }
 
 variable "container_image" {
@@ -64,5 +87,5 @@ variable "desired_count" {
 variable "health_check_path" {
   description = "HTTP path for ALB health checks"
   type        = string
-  default     = "/health"
+  default     = "/healthz"
 }

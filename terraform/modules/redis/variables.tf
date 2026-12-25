@@ -19,13 +19,13 @@ variable "node_type" {
 }
 
 variable "num_cache_nodes" {
-  description = "Number of cache nodes in the cluster"
+  description = "Number of nodes: 1, or more for replicas with automatic failover"
   type        = number
   default     = 1
 
   validation {
-    condition     = var.num_cache_nodes >= 1
-    error_message = "At least 1 cache node is required."
+    condition     = var.num_cache_nodes >= 1 && var.num_cache_nodes <= 6
+    error_message = "Between 1 and 6 nodes are possible."
   }
 }
 

@@ -5,12 +5,12 @@
 # -----------------------------------------------------------------------------
 
 terraform {
-  required_version = ">= 1.0"
+  required_version = ">= 1.9"
 
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 6.0"
     }
   }
 }
@@ -25,13 +25,11 @@ locals {
   }
 
   name_prefix = "${var.cluster_name}-${var.environment}"
-}
+  https       = var.certificate_arn != ""
 
-# -----------------------------------------------------------------------------
-# Data sources
-# -----------------------------------------------------------------------------
-data "aws_vpc" "selected" {
-  id = var.vpc_id
+  # "arn:...:secret:name-abc:key::" names one key of a secret; the permission is
+  # for the secret as a whole.
+  secret_arns = distinct([for arn in values(var.secrets) : join(":", slice(split(":", arn), 0, 7))])
 }
 
 # -----------------------------------------------------------------------------
@@ -90,6 +88,27 @@ resource "aws_iam_role_policy_attachment" "ecs_task_execution" {
 }
 
 # -----------------------------------------------------------------------------
+# Secrets the task gets as environment variables when it starts
+# -----------------------------------------------------------------------------
+resource "aws_iam_role_policy" "read_secrets" {
+  count = length(var.secrets) > 0 ? 1 : 0
+
+  name = "${local.name_prefix}-read-secrets"
+  role = aws_iam_role.ecs_task_execution.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action   = "secretsmanager:GetSecretValue"
+        Effect   = "Allow"
+        Resource = local.secret_arns
+      }
+    ]
+  })
+}
+
+# -----------------------------------------------------------------------------
 # ECS Task Role — permissions for the running container itself
 # -----------------------------------------------------------------------------
 resource "aws_iam_role" "ecs_task" {
@@ -143,18 +162,16 @@ resource "aws_ecs_task_definition" "main" {
         logDriver = "awslogs"
         options = {
           "awslogs-group"         = aws_cloudwatch_log_group.ecs.name
-          "awslogs-region"        = data.aws_region.current.name
+          "awslogs-region"        = data.aws_region.current.region
           "awslogs-stream-prefix" = "ecs"
         }
       }
 
-      healthCheck = {
-        command     = ["CMD-SHELL", "curl -f http://localhost:${var.container_port}${var.health_check_path} || exit 1"]
-        interval    = 30
-        timeout     = 5
-        retries     = 3
-        startPeriod = 60
-      }
+      environment = [for name, value in var.environment_variables : { name = name, value = value }]
+      secrets     = [for name, arn in var.secrets : { name = name, valueFrom = arn }]
+
+      # No healthCheck here: it would need curl inside the image. The load
+      # balancer checks the same path and ECS replaces tasks it finds unhealthy.
     }
   ])
 
@@ -181,12 +198,15 @@ resource "aws_security_group" "alb" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  ingress {
-    description = "HTTPS from internet"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+  dynamic "ingress" {
+    for_each = local.https ? [443] : []
+    content {
+      description = "HTTPS from internet"
+      from_port   = ingress.value
+      to_port     = ingress.value
+      protocol    = "tcp"
+      cidr_blocks = ["0.0.0.0/0"]
+    }
   }
 
   egress {
@@ -239,9 +259,10 @@ resource "aws_lb" "main" {
   internal           = false
   load_balancer_type = "application"
   security_groups    = [aws_security_group.alb.id]
-  subnets            = var.subnet_ids
+  subnets            = var.public_subnet_ids
 
-  enable_deletion_protection = var.environment == "production" ? true : false
+  drop_invalid_header_fields = true
+  enable_deletion_protection = var.environment == "production"
 
   tags = merge(local.common_tags, {
     Name = "${local.name_prefix}-alb"
@@ -279,12 +300,38 @@ resource "aws_lb_target_group" "main" {
 }
 
 # -----------------------------------------------------------------------------
-# ALB Listener — forwards HTTP traffic to the target group
+# ALB Listeners — with a certificate, HTTP only redirects to HTTPS
 # -----------------------------------------------------------------------------
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.main.arn
   port              = 80
   protocol          = "HTTP"
+
+  default_action {
+    type             = local.https ? "redirect" : "forward"
+    target_group_arn = local.https ? null : aws_lb_target_group.main.arn
+
+    dynamic "redirect" {
+      for_each = local.https ? [1] : []
+      content {
+        port        = "443"
+        protocol    = "HTTPS"
+        status_code = "HTTP_301"
+      }
+    }
+  }
+
+  tags = local.common_tags
+}
+
+resource "aws_lb_listener" "https" {
+  count = local.https ? 1 : 0
+
+  load_balancer_arn = aws_lb.main.arn
+  port              = 443
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = var.certificate_arn
 
   default_action {
     type             = "forward"
@@ -305,7 +352,7 @@ resource "aws_ecs_service" "main" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets          = var.subnet_ids
+    subnets          = var.private_subnet_ids
     security_groups  = [aws_security_group.ecs_service.id]
     assign_public_ip = false
   }
@@ -316,13 +363,18 @@ resource "aws_ecs_service" "main" {
     container_port   = var.container_port
   }
 
-  deployment_configuration {
-    maximum_percent         = 200
-    minimum_healthy_percent = 100
+  deployment_maximum_percent         = 200
+  deployment_minimum_healthy_percent = 100
+  health_check_grace_period_seconds  = 60
+
+  # Go back to the previous task definition if the new one does not get healthy
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
   }
 
-  # Ensure the ALB listener is created before the service
-  depends_on = [aws_lb_listener.http]
+  # The target group has to be attached to a listener before the service starts
+  depends_on = [aws_lb_listener.http, aws_lb_listener.https]
 
   tags = merge(local.common_tags, {
     Name = "${local.name_prefix}-service"

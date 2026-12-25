@@ -7,6 +7,16 @@ output "endpoint" {
   value       = aws_db_instance.main.endpoint
 }
 
+output "address" {
+  description = "Host name of the RDS instance, without the port"
+  value       = aws_db_instance.main.address
+}
+
+output "secret_arn" {
+  description = "Secrets Manager secret with the keys username and password"
+  value       = aws_db_instance.main.master_user_secret[0].secret_arn
+}
+
 output "port" {
   description = "Port the RDS instance is listening on"
   value       = aws_db_instance.main.port
